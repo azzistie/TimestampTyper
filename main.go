@@ -128,10 +128,11 @@ func parseHotkey(s string) (hotkey, bool) {
 }
 
 var clipboardFallback bool
+var browserDOMBridge bool
 
 func main() {
 	runtime.LockOSThread()
-	diagnostic("V8 startup")
+	diagnostic("V9 startup")
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
 	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))
@@ -167,6 +168,8 @@ func main() {
 				}
 			case "paste_restore_clipboard":
 				preserveClipboard = !strings.EqualFold(v, "false")
+			case "browser_dom_bridge":
+				browserDOMBridge = strings.EqualFold(v, "true")
 			case "clipboard_fallback":
 				clipboardFallback = strings.EqualFold(v, "true")
 			case "format":
@@ -207,7 +210,7 @@ func main() {
 		diagnostic(strings.Join(registrationWarnings, "; "))
 		message(strings.Join(registrationWarnings, "\n") + "\nOther successfully registered shortcuts remain active.")
 	}
-	diagnostic(fmt.Sprintf("Core shortcuts registered: %d/3", registered))
+	diagnostic(fmt.Sprintf("Core shortcuts registered: %d/3; input_mode=%s; browser_dom_bridge=%t", registered, inputMode, browserDOMBridge))
 	if registered == 0 {
 		return
 	}
@@ -285,6 +288,17 @@ func main() {
 		if time.Now().After(deadline) {
 			continue
 		}
+		// The optional browser companion handles Q/W directly in the DOM.
+		if browserDOMBridge && (msg.wparam == 1 || msg.wparam == 2) {
+			w, h := focused()
+			if browserClass(cls(w)) && sameFocus(w, h) {
+				diagnostic(fmt.Sprintf("DOM bridge action=%d", msg.wparam))
+				if !keys(0x11, 0x12, 0x10, uint16(0x76+msg.wparam)) {
+					diagnostic("DOM bridge key submission failed")
+				}
+				continue
+			}
+		}
 		if msg.wparam == 2 {
 			diagnostic("W start")
 			calc()
@@ -305,7 +319,10 @@ func main() {
 			s = now.Format(strings.NewReplacer("yyyy", "2006", "MM", "01", "dd", "02", "HH", "15", "mm", "04", "ss", "05", "SSS", "000").Replace(f))
 		}
 		diagnostic("Q start")
-		typeText(s)
-		diagnostic("Q return")
+		if typeText(s) {
+			diagnostic("Q return: submitted")
+		} else {
+			diagnostic("Q return: failed or unconfirmed")
+		}
 	}
 }

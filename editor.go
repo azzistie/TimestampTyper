@@ -30,7 +30,16 @@ func focused() (uintptr, uintptr) {
 	}
 	return w, g.focus
 }
-func sameFocus(w, h uintptr) bool { a, b := focused(); return w != 0 && w == a && h == b }
+func sameFocus(w, h uintptr) bool {
+	a, b := focused()
+	if w == 0 || w != a {
+		return false
+	}
+	if browserClass(cls(w)) && (h == 0 || b == 0) {
+		return true
+	}
+	return h == b
+}
 func cls(h uintptr) string {
 	var b [256]uint16
 	className.Call(h, uintptr(unsafe.Pointer(&b[0])), 256)

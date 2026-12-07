@@ -7,7 +7,7 @@ import (
 )
 
 // Clipboard reads are serial and have a shared deadline. No UIA requests
-// are made in the browser path. Never inject after a failed verification.
+// are made in the browser path. End must mean logical line end.
 type webSession struct {
 	w, h, hwnd uintptr
 	last       uintptr
@@ -15,74 +15,106 @@ type webSession struct {
 	deadline   time.Time
 }
 
-func (s *webSession) active() bool               { return time.Now().Before(s.deadline) && sameFocus(s.w, s.h) }
-func (s *webSession) move(v ...uint16) bool      { return s.active() && keys(v...) }
-func (s *webSession) moveEnd() bool              { return s.move(0x23) }
-func (s *webSession) moveRight() bool            { return s.move(0x27) }
-func (s *webSession) moveDocumentEnd() bool      { return s.move(0x11, 0x23) }
-func (s *webSession) copyBefore() (string, bool) { return s.copyRange(0x27, 0x24) }
-func (s *webSession) copyAfter() (string, bool)  { return s.copyRange(0x25, 0x23) }
-
-func (s *webSession) copyRange(collapse, key uint16) (string, bool) {
+func (s *webSession) active() bool { return time.Now().Before(s.deadline) && sameFocus(s.w, s.h) }
+func (s *webSession) moveEnd() bool {
+	if !s.active() || !keys(0x23) {
+		return false
+	}
+	time.Sleep(35 * time.Millisecond)
+	return s.active()
+}
+func (s *webSession) copyBefore() (result string, success bool) {
 	if !s.active() {
 		return "", false
 	}
-	v, _, _ := seq.Call()
-	if v != s.last {
+	// Replace the clipboard with an explicit sentinel before copying. The old
+	// formats were already backed up. This makes identical repeated copies
+	// observable and avoids reading the previous clipboard contents.
+	if !openWithRetry(s.hwnd, 100*time.Millisecond) {
+		diagnostic("W sentinel: clipboard busy")
 		return "", false
 	}
-	if !s.move(0x11, 0x10, key) {
+	current, _, _ := seq.Call()
+	if current != s.last {
+		closeClip.Call()
+		diagnostic("W sentinel: clipboard changed")
 		return "", false
 	}
-	// Standard browsers process the queued selection before Ctrl+C.
-	if !s.move(0x11, 0x43) {
-		if sameFocus(s.w, s.h) {
-			keys(collapse)
-		}
+	sentinel := "TimestampTyper temporary copy marker"
+	b := append(toUTF16(sentinel), 0)
+	mem := newGlobal(unsafe.Slice((*byte)(unsafe.Pointer(&b[0])), len(b)*2))
+	if mem == 0 {
+		closeClip.Call()
 		return "", false
 	}
-	limit := time.Now().Add(450 * time.Millisecond)
-	for s.active() && time.Now().Before(limit) {
-		v, _, _ := seq.Call()
-		if v == s.last {
-			time.Sleep(5 * time.Millisecond)
-			continue
-		}
-		if !openWithRetry(s.hwnd, 20*time.Millisecond) {
-			continue
-		}
-		v, _, _ = seq.Call()
-		if v == s.last {
-			closeClip.Call()
-			continue
-		}
-		s.changed = true
-		var text string
-		data, _, _ := getClip.Call(13)
-		if data != 0 {
-			n, _, _ := sizeGlobal.Call(data)
-			if n >= 2 && n <= 32*1024*1024 {
-				p, _, _ := lockGlobal.Call(data)
-				if p != 0 {
-					text = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(n/2)))
-					unlockGlobal.Call(data)
-				}
-			}
-		}
+	temp := []savedFormat{{13, mem}}
+	defer freeFormats(temp)
+	if r, _, _ := emptyClip.Call(); r == 0 {
+		closeClip.Call()
+		return "", false
+	}
+	s.changed = true
+	if !putFormats(temp) {
 		s.last, _, _ = seq.Call()
 		closeClip.Call()
-		if !sameFocus(s.w, s.h) || !keys(collapse) {
+		return "", false
+	}
+	s.last, _, _ = seq.Call()
+	closeClip.Call()
+	if !s.active() || !keys(0x11, 0x10, 0x24) {
+		diagnostic("W select failed")
+		return "", false
+	}
+	// Let Chromium apply the selection before sending Ctrl+C.
+	time.Sleep(45 * time.Millisecond)
+	if !s.active() {
+		return "", false
+	}
+	defer func() {
+		if !sameFocus(s.w, s.h) || !keys(0x27) {
+			result, success = "", false
+			diagnostic("W selection collapse failed")
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}()
+	for attempt := 0; attempt < 2; attempt++ {
+		if !s.active() || !keys(0x11, 0x43) {
+			diagnostic("W copy shortcut failed")
 			return "", false
 		}
-		return text, text != ""
+		limit := time.Now().Add(350 * time.Millisecond)
+		for s.active() && time.Now().Before(limit) {
+			v, _, _ := seq.Call()
+			if v == s.last {
+				time.Sleep(8 * time.Millisecond)
+				continue
+			}
+			if !openWithRetry(s.hwnd, 20*time.Millisecond) {
+				continue
+			}
+			data, _, _ := getClip.Call(13)
+			var text string
+			if data != 0 {
+				n, _, _ := sizeGlobal.Call(data)
+				if n >= 2 && n <= 32*1024*1024 {
+					p, _, _ := lockGlobal.Call(data)
+					if p != 0 {
+						text = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(n/2)))
+						unlockGlobal.Call(data)
+					}
+				}
+			}
+			s.last, _, _ = seq.Call()
+			closeClip.Call()
+			if text != "" && text != sentinel {
+				diagnostic("W prefix copied")
+				return text, true
+			}
+			time.Sleep(8 * time.Millisecond)
+		}
 	}
-	// On an empty selection there is nothing to collapse. A direction key
-	// would move the caret one character; do not send it on the suffix path.
-	// Its caller independently moves to document end and verifies the prefix.
-	// On prefix failure collapse to the right to avoid leaving a big selection.
-	if key == 0x24 && sameFocus(s.w, s.h) {
-		keys(collapse)
-	}
+	diagnostic("W prefix copy timed out")
 	return "", false
 }
 
@@ -132,8 +164,11 @@ func browserDuration(w, h uintptr) string {
 	if err != "" {
 		return err
 	}
-	if sameFocus(w, h) {
-		typeText(out)
+	if !sameFocus(w, h) {
+		return "Focus changed before duration insertion."
+	}
+	if !typeText(out) {
+		return "Duration input failed or could not be confirmed; see input diagnostics."
 	}
 	return ""
 }

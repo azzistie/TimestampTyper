@@ -1,0 +1,9 @@
+{
+ "manifest_version":3,
+ "name":"TimestampTyper Browser Companion",
+ "version":"9.0.0",
+ "description":"Local-only timestamp and duration insertion into plain text web editors.",
+ "permissions":["activeTab","scripting"],
+ "background":{"service_worker":"worker.js"},
+ "action":{"default_title":"Enable TimestampTyper on this page"}
+}

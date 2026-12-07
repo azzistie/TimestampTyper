@@ -12,27 +12,33 @@ var keyDelay = 12 * time.Millisecond
 var pasteRestoreDelay = 500 * time.Millisecond
 var preserveClipboard = true
 
-func typeText(s string) {
+// True means the OS accepted the input, not that a webpage confirmed it.
+func typeText(s string) bool {
 	if s == "" {
-		return
+		return false
 	}
 	w, h := focused()
 	if w == 0 {
-		return
+		diagnostic("input aborted: no foreground window")
+		return false
 	}
-	mode := inputPolicy(inputMode, cls(w))
+	class := cls(w)
+	mode := inputPolicy(inputMode, class)
+	diagnostic(fmt.Sprintf("input mode=%s window_class=%s focus_present=%t", mode, class, h != 0))
 	if mode == "paste" {
 		attempted, err := pasteText(w, h, s)
 		if err != nil {
-			message(err.Error())
+			diagnostic("paste: " + err.Error())
 		}
 		if attempted {
-			return
-		} // Never retry an injection that might have succeeded partially.
+			return err == nil
+		}
+		diagnostic("paste not submitted; switching to paced input")
 		mode = "paced"
 	}
 	if !sameFocus(w, h) {
-		return
+		diagnostic("input aborted: focus changed")
+		return false
 	}
 	if mode == "paced" {
 		for i, r := range s {
@@ -40,18 +46,53 @@ func typeText(s string) {
 				time.Sleep(keyDelay)
 			}
 			if !sameFocus(w, h) {
-				return
+				diagnostic("paced input aborted: focus changed")
+				return false
+			}
+			// Normal virtual keys for ASCII in browsers avoid VK_PACKET handling.
+			if browserClass(class) && r >= 32 && r <= 126 {
+				sent, ok := sendBrowserASCII(w, r)
+				if sent {
+					if !ok {
+						diagnostic("ASCII key input incomplete")
+						return false
+					}
+					continue
+				}
 			}
 			if err := sendUnicode(string(r)); err != nil {
-				message(err.Error())
-				return
+				diagnostic(err.Error())
+				return false
 			}
 		}
-		return
+		diagnostic("paced input accepted by Windows")
+		return true
 	}
 	if err := sendUnicode(s); err != nil {
-		message(err.Error())
+		diagnostic(err.Error())
+		return false
 	}
+	diagnostic("batch Unicode input accepted by Windows")
+	return true
+}
+
+func sendBrowserASCII(w uintptr, r rune) (bool, bool) {
+	tid, _, _ := u.NewProc("GetWindowThreadProcessId").Call(w, 0)
+	layout, _, _ := u.NewProc("GetKeyboardLayout").Call(tid)
+	v, _, _ := u.NewProc("VkKeyScanExW").Call(uintptr(r), layout)
+	if int16(v) == -1 {
+		return false, false
+	}
+	mods := uint16(v>>8) & 0xff
+	// Ctrl/Alt (AltGr) combinations may be intercepted by the page.
+	if mods > 1 {
+		return false, false
+	}
+	vk := uint16(v) & 0xff
+	if mods == 1 {
+		return true, keys(0x10, vk)
+	}
+	return true, keys(vk)
 }
 
 func sendUnicode(s string) error {
@@ -194,21 +235,24 @@ func openWithRetry(hwnd uintptr, max time.Duration) bool {
 // emptying it leaves no owner and causes SetClipboardData to fail.
 func pasteText(w, h uintptr, s string) (attempted bool, err error) {
 	if !sameFocus(w, h) {
-		return true, nil
+		return true, fmt.Errorf("Focus changed before paste preparation.")
 	}
 	hwnd, _, _ := u.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(ptr("STATIC"))), uintptr(unsafe.Pointer(ptr("TimestampTyper clipboard"))), 0, 0, 0, 0, 0, 0, 0, 0, 0)
 	if hwnd == 0 {
+		diagnostic("paste fallback: clipboard window creation failed")
 		return false, nil
 	}
 	defer u.NewProc("DestroyWindow").Call(hwnd)
 	b := append(toUTF16(s), 0)
 	mem := newGlobal(unsafe.Slice((*byte)(unsafe.Pointer(&b[0])), len(b)*2))
 	if mem == 0 {
+		diagnostic("paste fallback: allocation failed")
 		return false, nil
 	}
 	temp := []savedFormat{{13, mem}}
 	defer freeFormats(temp)
 	if !openWithRetry(hwnd, 80*time.Millisecond) {
+		diagnostic("paste fallback: clipboard busy")
 		return false, nil
 	}
 	var saved []savedFormat
@@ -217,13 +261,14 @@ func pasteText(w, h uintptr, s string) (attempted bool, err error) {
 		saved, ok = snapshotClipboard()
 		if !ok {
 			closeClip.Call()
+			diagnostic("paste fallback: clipboard snapshot unavailable")
 			return false, nil
 		}
 	}
 	defer freeFormats(saved)
 	if !sameFocus(w, h) {
 		closeClip.Call()
-		return true, nil
+		return true, fmt.Errorf("Focus changed while preparing paste.")
 	}
 	if r, _, _ := emptyClip.Call(); r == 0 {
 		closeClip.Call()
@@ -262,12 +307,30 @@ func pasteText(w, h uintptr, s string) (attempted bool, err error) {
 		return nil
 	}
 	if !sameFocus(w, h) {
-		return true, restore()
+		restore()
+		return true, fmt.Errorf("Focus changed before paste submission.")
 	}
 	if current, _, _ := seq.Call(); current != ourSeq {
-		return true, nil
+		diagnostic("paste canceled: clipboard sequence changed before submission")
+		// Another copy happened; never overwrite that copy. Safe to use keys
+		// because Ctrl+V was not sent.
+		return false, nil
+	}
+	time.Sleep(25 * time.Millisecond)
+	if !sameFocus(w, h) {
+		restore()
+		return true, fmt.Errorf("Focus changed before paste shortcut.")
+	}
+	if current, _, _ := seq.Call(); current != ourSeq {
+		diagnostic("paste canceled: clipboard changed during settle")
+		return false, nil
 	}
 	ok := keys(0x11, 0x56)
+	if ok {
+		diagnostic("paste Ctrl+V accepted by Windows")
+	} else {
+		diagnostic("paste Ctrl+V incomplete")
+	}
 	// Browser paste is asynchronous; do not restore immediately after SendInput.
 	if preserveClipboard {
 		time.Sleep(pasteRestoreDelay)

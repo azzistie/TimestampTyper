@@ -229,10 +229,23 @@ func scintilla(w, h uintptr) (bool, string) {
 }
 func calc() {
 	w, h := focused()
-	if w == 0 || h == 0 {
+	if w == 0 {
 		return
 	}
-	web := browserClass(cls(w))
+	// Browser UI Automation can block the single hotkey thread. Use the
+	// bounded keyboard/clipboard route first, without querying a provider.
+	if browserClass(cls(w)) {
+		if e := browserDuration(w, h); e != "" {
+			diagnostic("W browser failed: " + e)
+			u.NewProc("MessageBeep").Call(0x30)
+		} else {
+			diagnostic("W browser returned")
+		}
+		return
+	}
+	if h == 0 {
+		return
+	}
 	c := cls(h)
 	var done bool
 	var e string
@@ -248,11 +261,6 @@ func calc() {
 		}
 	default:
 		done, e = automation(w, h)
-	}
-	// Browser providers may expose only partial/visible text. In that case
-	// independently read the editable document via its normal copy shortcuts.
-	if web && (!done || e == "Current logical line must start with yyyy-MM-dd HH:mm:ss." || e == "No previous timestamp found.") && sameFocus(w, h) {
-		done, e = browserCalc(w, h)
 	}
 	if !done && clipboardFallback && sameFocus(w, h) {
 		done, e = clipboardCalc(w, h)

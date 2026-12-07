@@ -131,10 +131,12 @@ var clipboardFallback bool
 
 func main() {
 	runtime.LockOSThread()
+	diagnostic("V8 startup")
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
 	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))
 	if m == 0 || e == syscall.Errno(183) {
+		diagnostic("Startup rejected: existing instance or mutex error")
 		message("Timestamp Typer is already running. Exit the old version first.")
 		return
 	}
@@ -183,20 +185,31 @@ func main() {
 			return
 		}
 	}
-	var hotkeys []hotkey
+	hotkeys := make([]hotkey, len(names))
+	var registrationWarnings []string
+	var registered int
 	for i, name := range names {
 		h, ok := parseHotkey(name)
 		if !ok {
-			message("Invalid hotkey: " + name)
-			return
+			registrationWarnings = append(registrationWarnings, "Invalid hotkey: "+name)
+			continue
 		}
 		r, _, _ := register.Call(0, uintptr(i+1), h.mod, h.vk)
 		if r == 0 {
-			message("Cannot register " + name)
-			return
+			registrationWarnings = append(registrationWarnings, "Cannot register "+name+" (possibly in use)")
+			continue
 		}
 		defer unregister.Call(0, uintptr(i+1))
-		hotkeys = append(hotkeys, h)
+		hotkeys[i] = h
+		registered++
+	}
+	if len(registrationWarnings) > 0 {
+		diagnostic(strings.Join(registrationWarnings, "; "))
+		message(strings.Join(registrationWarnings, "\n") + "\nOther successfully registered shortcuts remain active.")
+	}
+	diagnostic(fmt.Sprintf("Core shortcuts registered: %d/3", registered))
+	if registered == 0 {
+		return
 	}
 	// Register optional text shortcuts after the three original shortcuts.
 	// A bad snippet must not prevent the original features from running.
@@ -208,7 +221,9 @@ func main() {
 	}
 	used := make(map[hotkey]bool)
 	for _, h := range hotkeys {
-		used[h] = true
+		if h.vk != 0 {
+			used[h] = true
+		}
 	}
 	for _, entry := range entries {
 		h, ok := parseHotkey(entry.Name)
@@ -246,6 +261,9 @@ func main() {
 		if msg.wparam < 1 || msg.wparam > uintptr(len(hotkeys)) {
 			continue
 		}
+		if hotkeys[msg.wparam-1].vk == 0 {
+			continue
+		}
 		if msg.wparam == 3 {
 			return
 		}
@@ -268,7 +286,9 @@ func main() {
 			continue
 		}
 		if msg.wparam == 2 {
+			diagnostic("W start")
 			calc()
+			diagnostic("W return")
 			continue
 		}
 		if msg.wparam >= 4 {
@@ -284,6 +304,8 @@ func main() {
 		default:
 			s = now.Format(strings.NewReplacer("yyyy", "2006", "MM", "01", "dd", "02", "HH", "15", "mm", "04", "ss", "05", "SSS", "000").Replace(f))
 		}
+		diagnostic("Q start")
 		typeText(s)
+		diagnostic("Q return")
 	}
 }

@@ -1,21 +1,13 @@
-TimestampTyper V7 - Windows x64
+TimestampTyper V8 - Windows x64
 
-Upgrade: Exit V6 using Ctrl+Alt+X (or configured exit hotkey). Copy TimestampTyper_v7.exe into the directory containing your existing timestamp.ini and snippets.ini. Do not overwrite your settings. No additional configuration or browser extension required. Restart after changing INI files.
+Upgrade: Close older versions in Task Manager (TimestampTyper*.exe), especially if a previous W action is stuck. Put V8 beside existing timestamp.ini and snippets.ini. Do not overwrite personal configuration. Default shortcuts: Ctrl+Alt+Q timestamp, Ctrl+Alt+W duration, Ctrl+Alt+X exit. V6 text_input.go, input_policy.go, snippets.go, logic.go, uia.go and both config files are unchanged. V8 no longer calls UI Automation for recognized browser windows when W is pressed. Native editor branches unchanged.
 
-Ctrl+Alt+Q: timestamp; Ctrl+Alt+W: duration; Ctrl+Alt+X: exit. All existing shortcut and input-mode settings remain unchanged. V6 timestamp/snippet input and native editor implementations are unchanged. Browser Ctrl+Alt+W first tries UI Automation TextPattern2 and TextPattern1 (collapsed selection), then a browser-specific clipboard fallback if direct text/caret access is unavailable or cannot identify the timestamps. This browser fallback is automatic even when clipboard_fallback=false (that setting still controls the old legacy fallback in other applications).
+Web W: Copy the text before and after the caret with ordinary Ctrl+Shift+Home/End and Ctrl+C; verify the logical line end before typing. Empty suffix is checked independently against the document end. Copy polling is bounded (450ms per copy, 2.2s session budget, excluding OS calls). Temporary selections may scroll the page and may move the caret on failure. Do not interact with the page until the action finishes. Plain textarea/contenteditable with conventional shortcuts is the intended target. Custom editors, blocked copy or nonstandard Home/End behavior may still fail. If the current clipboard cannot be preserved safely, copy plain text in Notepad before retrying. Browser W errors now beep and are recorded in timestamp_debug.log rather than blocking all shortcuts with a modal dialog. Log contains shortcut start/return, registration status and error reason, not document or clipboard text. Log writing requires directory write access. No verification of browser interaction or UIA execution on actual Windows was possible here.
 
-Browser fallback requires ordinary editable text and standard Windows editing shortcuts: Home, Ctrl+Shift+Home, Ctrl+Shift+End, Ctrl+C, Left/Right, End. It copies the prefix and suffix of the document, computes the duration using logical line breaks, then independently verifies the expected document prefix at the insertion point. For wrapped lines it advances across visual rows, up to 32 attempts, verifying each prefix. It restores supported clipboard formats before calling the unchanged V6 text input routine. It never rewrites the entire document and aborts before insertion if the copied data or position cannot be verified. It can temporarily select text and scroll; UI Automation mode avoids the clipboard selection. Keep focus inside the editor, avoid selecting text manually, and do not type, switch tabs or copy during the operation. If clipboard preservation fails because it contains opaque formats, copy a small plain-text string from a local editor first. Clipboard history may retain intermediate selections. Some web editors intercept copy/navigation keys or expose only visible text; these are not guaranteed to work. If the error persists, provide browser name, website/editor name and exact new error. Disabling word wrap may help with editors that use custom visual navigation.
-
-Existing optional V6 input settings (defaults apply if absent):
-input_mode=auto
-key_delay_ms=12
-paste_restore_ms=500
-paste_restore_clipboard=true
-clipboard_fallback=false
+If Q fails, check that old EXEs have exited and timestamp.ini still maps Q as expected. If W fails, send timestamp_debug.log and browser/editor name or error context. If Q works before W but stops afterward, report this sequence. All existing settings remain usable. V6 input modes: auto, paste, paced, keyboard. Default auto uses clipboard paste in recognized browsers; preserveClipboard true, restore delay 500ms, paced delay 12ms. The browser input is not changed in V8.
 
 Build:
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o TimestampTyper_v7.exe main.go logic.go editor.go uia.go snippets.go input_policy.go text_input.go web_logic.go web_editor.go
-Tests:
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o TimestampTyper_v8.exe main.go logic.go editor.go uia.go snippets.go input_policy.go text_input.go web_logic.go web_editor.go diagnostic.go
+Test:
 go test -v logic.go logic_test.go snippets.go snippets_test.go input_policy.go input_policy_test.go web_logic.go web_logic_test.go
-
-All 10 Go test functions passed on Linux; Windows x64 cross-compilation passed. Browser and Windows runtime integration, response speed, and actual clipboard restore behavior have not been tested in a real Windows desktop. Unsigned executable.
+11 test functions passed on Linux; Windows x64 cross-compilation passed. The fake browser tests model standard selection/navigation, not actual browser DOM or clipboard behavior. No guarantee of compatibility with the unspecified web editor. EXE unsigned.

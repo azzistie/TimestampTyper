@@ -6,175 +6,134 @@ import (
 	"unsafe"
 )
 
-// Browser fallback: only used if direct text/caret access was unavailable.
-// No text is replaced. The full prefix at the insertion point is verified
-// against two independent copies before anything is typed.
-func browserCalc(w, h uintptr) (bool, string) {
+// Clipboard reads are serial and have a shared deadline. No UIA requests
+// are made in the browser path. Never inject after a failed verification.
+type webSession struct {
+	w, h, hwnd uintptr
+	last       uintptr
+	changed    bool
+	deadline   time.Time
+}
+
+func (s *webSession) active() bool               { return time.Now().Before(s.deadline) && sameFocus(s.w, s.h) }
+func (s *webSession) move(v ...uint16) bool      { return s.active() && keys(v...) }
+func (s *webSession) moveEnd() bool              { return s.move(0x23) }
+func (s *webSession) moveRight() bool            { return s.move(0x27) }
+func (s *webSession) moveDocumentEnd() bool      { return s.move(0x11, 0x23) }
+func (s *webSession) copyBefore() (string, bool) { return s.copyRange(0x27, 0x24) }
+func (s *webSession) copyAfter() (string, bool)  { return s.copyRange(0x25, 0x23) }
+
+func (s *webSession) copyRange(collapse, key uint16) (string, bool) {
+	if !s.active() {
+		return "", false
+	}
+	v, _, _ := seq.Call()
+	if v != s.last {
+		return "", false
+	}
+	if !s.move(0x11, 0x10, key) {
+		return "", false
+	}
+	// Standard browsers process the queued selection before Ctrl+C.
+	if !s.move(0x11, 0x43) {
+		if sameFocus(s.w, s.h) {
+			keys(collapse)
+		}
+		return "", false
+	}
+	limit := time.Now().Add(450 * time.Millisecond)
+	for s.active() && time.Now().Before(limit) {
+		v, _, _ := seq.Call()
+		if v == s.last {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if !openWithRetry(s.hwnd, 20*time.Millisecond) {
+			continue
+		}
+		v, _, _ = seq.Call()
+		if v == s.last {
+			closeClip.Call()
+			continue
+		}
+		s.changed = true
+		var text string
+		data, _, _ := getClip.Call(13)
+		if data != 0 {
+			n, _, _ := sizeGlobal.Call(data)
+			if n >= 2 && n <= 32*1024*1024 {
+				p, _, _ := lockGlobal.Call(data)
+				if p != 0 {
+					text = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(n/2)))
+					unlockGlobal.Call(data)
+				}
+			}
+		}
+		s.last, _, _ = seq.Call()
+		closeClip.Call()
+		if !sameFocus(s.w, s.h) || !keys(collapse) {
+			return "", false
+		}
+		return text, text != ""
+	}
+	// On an empty selection there is nothing to collapse. A direction key
+	// would move the caret one character; do not send it on the suffix path.
+	// Its caller independently moves to document end and verifies the prefix.
+	// On prefix failure collapse to the right to avoid leaving a big selection.
+	if key == 0x24 && sameFocus(s.w, s.h) {
+		keys(collapse)
+	}
+	return "", false
+}
+
+func browserDuration(w, h uintptr) string {
 	if !sameFocus(w, h) {
-		return true, ""
+		return ""
 	}
 	hwnd, _, _ := u.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(ptr("STATIC"))), uintptr(unsafe.Pointer(ptr("TimestampTyper browser clipboard"))), 0, 0, 0, 0, 0, 0, 0, 0, 0)
 	if hwnd == 0 {
-		return true, "Cannot create browser clipboard helper."
+		return "Cannot create clipboard helper."
 	}
 	defer u.NewProc("DestroyWindow").Call(hwnd)
-	if !openWithRetry(hwnd, 150*time.Millisecond) {
-		return true, "Clipboard busy. Try Ctrl+Alt+W again."
+	if !openWithRetry(hwnd, 100*time.Millisecond) {
+		return "Clipboard busy. Retry the duration shortcut."
 	}
 	saved, ok := snapshotClipboard()
 	last, _, _ := seq.Call()
 	closeClip.Call()
 	if !ok {
-		return true, "Cannot safely preserve the current clipboard. Copy some plain text in Notepad first, then retry in the web editor."
+		return "Cannot safely preserve clipboard. Copy a short plain-text string in Notepad, then retry in the web editor."
 	}
 	defer freeFormats(saved)
-	changed := false
+	s := &webSession{w: w, h: h, hwnd: hwnd, last: last, deadline: time.Now().Add(2200 * time.Millisecond)}
 	restore := func() bool {
-		if !changed {
+		if !s.changed {
 			return true
 		}
-		changed = false
-		if !openWithRetry(hwnd, 300*time.Millisecond) {
+		s.changed = false
+		if !openWithRetry(hwnd, 150*time.Millisecond) {
 			return false
 		}
 		defer closeClip.Call()
 		now, _, _ := seq.Call()
-		if now != last {
+		if now != s.last {
 			return false
-		} // Do not overwrite a newer copy.
+		}
 		if r, _, _ := emptyClip.Call(); r == 0 {
 			return false
 		}
 		return putFormats(saved)
 	}
-	defer func() {
-		if changed {
-			restore()
-		}
-	}()
-	fail := func(s string) (bool, string) {
-		if !restore() {
-			s += " Clipboard was changed externally or could not be restored."
-		}
-		return true, s
+	defer restore()
+	out, err := planBrowser(s)
+	if !restore() {
+		return "Clipboard changed or could not be restored. No duration inserted."
 	}
-	// Check focus, clipboard ownership/sequence and SendInput success before
-	// every stage. Copy polling replaces fixed delays between keystrokes.
-	copySelection := func(collapse uint16, selectionKeys ...uint16) (string, bool) {
-		if !sameFocus(w, h) {
-			return "", false
-		}
-		now, _, _ := seq.Call()
-		if now != last {
-			return "", false
-		}
-		if !keys(selectionKeys...) {
-			return "", false
-		}
-		if !keys(0x11, 0x43) {
-			if sameFocus(w, h) {
-				keys(collapse)
-			}
-			return "", false
-		}
-		deadline := time.Now().Add(1000 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			if !sameFocus(w, h) {
-				return "", false
-			}
-			current, _, _ := seq.Call()
-			if current != last {
-				// Read while holding the clipboard lock, capturing the final
-				// sequence after any Windows format synthesis.
-				if !openWithRetry(hwnd, 20*time.Millisecond) {
-					continue
-				}
-				current, _, _ = seq.Call()
-				if current == last {
-					closeClip.Call()
-					continue
-				}
-				last = current
-				changed = true
-				data, _, _ := getClip.Call(13)
-				var text string
-				valid := false
-				if data != 0 {
-					n, _, _ := sizeGlobal.Call(data)
-					if n >= 2 && n <= 32*1024*1024 {
-						p, _, _ := lockGlobal.Call(data)
-						if p != 0 {
-							text = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), int(n/2)))
-							unlockGlobal.Call(data)
-							valid = text != ""
-						}
-					}
-				}
-				last, _, _ = seq.Call()
-				closeClip.Call()
-				if !sameFocus(w, h) || !keys(collapse) {
-					return "", false
-				}
-				return normalizeWeb(text), valid
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if sameFocus(w, h) {
-			keys(collapse)
-		}
-		return "", false
+	if err != "" {
+		return err
 	}
-	// Home is only a positioning aid; it may land at the start of a visual
-	// wrap row. The two copies below still reconstruct the logical line.
-	if !keys(0x24) {
-		return fail("Cannot position the caret in the web editor.")
+	if sameFocus(w, h) {
+		typeText(out)
 	}
-	prefix, ok := copySelection(0x27, 0x11, 0x10, 0x24)
-	if !ok {
-		return fail("Cannot copy text before the caret. Ensure the caret is inside the editable text and there is a previous timestamp.")
-	}
-	suffix, ok := copySelection(0x25, 0x11, 0x10, 0x23)
-	if !ok {
-		return fail("Cannot copy text after the caret. The web editor may block standard selection or copy shortcuts.")
-	}
-	expected, out, e := webPlan(prefix, suffix)
-	if e != "" {
-		return fail(e)
-	}
-	// End may go to a visual row end, not a logical line end. Verify the
-	// exact prefix, advancing across wrapped rows only when necessary.
-	var lastCandidate string
-	for i := 0; i < 32; i++ {
-		if !sameFocus(w, h) {
-			return fail("")
-		}
-		if i > 0 && !keys(0x27) {
-			return fail("Cannot advance across the wrapped line.")
-		}
-		if !keys(0x23) {
-			return fail("Cannot move to the end of the line.")
-		}
-		candidate, ok := copySelection(0x27, 0x11, 0x10, 0x24)
-		if !ok {
-			return fail("Cannot verify the insertion position. No duration was inserted.")
-		}
-		valid, atEnd := webPosition(prefix, expected, candidate)
-		if !valid {
-			return fail("The editor did not return the expected line end. No duration was inserted.")
-		}
-		if atEnd {
-			if !restore() {
-				return true, "Cannot restore the clipboard safely. No duration was inserted."
-			}
-			if sameFocus(w, h) {
-				typeText(out)
-			}
-			return true, ""
-		}
-		if i > 0 && len(candidate) <= len(lastCandidate) {
-			return fail("Cannot advance across the wrapped line. Disable word wrap and retry.")
-		}
-		lastCandidate = candidate
-	}
-	return fail("Too many wrapped rows. Disable word wrap and retry.")
+	return ""
 }

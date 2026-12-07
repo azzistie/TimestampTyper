@@ -69,33 +69,6 @@ func caretRange(p uintptr) uintptr {
 	}
 	return r
 }
-
-// TextPattern 1 can expose the caret as a degenerate selection even when
-// TextPattern2 is unavailable. Do not accept a nonempty selection.
-func selectionCaret(p uintptr) (uintptr, bool) {
-	arr := outp(p, 3)
-	if arr == 0 {
-		return 0, false
-	}
-	defer release(arr)
-	var n int32
-	if !good(com(arr, 3, uintptr(unsafe.Pointer(&n)))) || n != 1 {
-		return 0, false
-	}
-	r := outp(arr, 4, 0)
-	if r == 0 {
-		return 0, false
-	}
-	x, ok := compareEnd(r, 0, r, 1)
-	if !ok || x != 0 {
-		release(r)
-		return 0, false
-	}
-	return r, true
-}
-
-var iidText1 = syscall.GUID{Data1: 0x32eba289, Data2: 0x3583, Data3: 0x42c9, Data4: [8]byte{0x9c, 0x59, 0x3b, 0x6d, 0x9a, 0x1e, 0x9b, 0x6a}}
-
 func findRange(r uintptr, s string) uintptr {
 	b := toUTF16(s)
 	if len(b) == 0 {
@@ -140,41 +113,17 @@ func automationMTA(w, h uintptr) (bool, string) {
 		return false, ""
 	}
 	defer release(el)
-	// Only extend the browser path. Local editors retain the V6 behavior.
-	web := browserClass(cls(w))
+	// GetCurrentPatternAs (TextPattern2), which supplies an actual active caret range.
 	p := outp(el, 14, 10024, uintptr(unsafe.Pointer(&iidText2)))
-	var caret uintptr
-	useText1 := false
-	if p != 0 {
-		caret = caretRange(p)
-	}
-	if web && caret == 0 {
-		release(p)
-		p = outp(el, 14, 10014, uintptr(unsafe.Pointer(&iidText1)))
-		if p != 0 {
-			caret, _ = selectionCaret(p)
-			useText1 = true
-		}
-	}
 	if p == 0 {
 		return false, ""
 	}
 	defer release(p)
+	caret := caretRange(p)
 	if caret == 0 {
 		return false, ""
 	}
 	defer release(caret)
-	if web {
-		selected, ok := selectionCaret(p)
-		if !ok {
-			return false, ""
-		}
-		cmp, ok := compareEnd(selected, 0, caret, 0)
-		release(selected)
-		if !ok || cmp != 0 {
-			return false, ""
-		}
-	}
 	doc := outp(p, 7)
 	if doc == 0 {
 		return false, ""
@@ -239,12 +188,7 @@ func automationMTA(w, h uintptr) (bool, string) {
 	if !sameFocus(w, h) {
 		return true, ""
 	}
-	var now uintptr
-	if useText1 {
-		now, _ = selectionCaret(p)
-	} else {
-		now = caretRange(p)
-	}
+	now := caretRange(p)
 	if now == 0 {
 		return true, ""
 	}

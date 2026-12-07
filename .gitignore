@@ -1,0 +1,6 @@
+# Local build artifacts / runtime logs
+*.exe
+*.log
+__pycache__/
+.pytest_cache/
+*.pyc

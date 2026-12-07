@@ -232,6 +232,7 @@ func calc() {
 	if w == 0 || h == 0 {
 		return
 	}
+	web := browserClass(cls(w))
 	c := cls(h)
 	var done bool
 	var e string
@@ -247,6 +248,11 @@ func calc() {
 		}
 	default:
 		done, e = automation(w, h)
+	}
+	// Browser providers may expose only partial/visible text. In that case
+	// independently read the editable document via its normal copy shortcuts.
+	if web && (!done || e == "Current logical line must start with yyyy-MM-dd HH:mm:ss." || e == "No previous timestamp found.") && sameFocus(w, h) {
+		done, e = browserCalc(w, h)
 	}
 	if !done && clipboardFallback && sameFocus(w, h) {
 		done, e = clipboardCalc(w, h)

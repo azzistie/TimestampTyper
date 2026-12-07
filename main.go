@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -21,8 +20,10 @@ var send = u.NewProc("SendInput")
 var keyState = u.NewProc("GetAsyncKeyState")
 var box = u.NewProc("MessageBoxW")
 
-func ptr(s string) uintptr { p, _ := syscall.UTF16PtrFromString(s); return uintptr(unsafe.Pointer(p)) }
-func message(s string)     { box.Call(0, ptr(s), ptr("Timestamp Typer"), 0x40) }
+func ptr(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
+func message(s string) {
+	box.Call(0, uintptr(unsafe.Pointer(ptr(s))), uintptr(unsafe.Pointer(ptr("Timestamp Typer"))), 0x40)
+}
 
 type msg struct {
 	hwnd           uintptr
@@ -43,15 +44,15 @@ type input struct {
 }
 
 func typeText(s string) {
+	a := make([]input, 0, len(s)*2)
 	for _, c := range syscall.StringToUTF16(s) {
 		if c == 0 {
 			continue
 		}
-		a := [2]input{{kind: 1, scan: c, flags: 4}, {kind: 1, scan: c, flags: 6}}
-		r, _, _ := send.Call(2, uintptr(unsafe.Pointer(&a[0])), unsafe.Sizeof(a[0]))
-		if r != 2 {
-			return
-		}
+		a = append(a, input{kind: 1, scan: c, flags: 4}, input{kind: 1, scan: c, flags: 6})
+	}
+	if len(a) > 0 {
+		send.Call(uintptr(len(a)), uintptr(unsafe.Pointer(&a[0])), unsafe.Sizeof(a[0]))
 	}
 }
 
@@ -102,128 +103,6 @@ func clipText() (string, bool) {
 	return "", false
 }
 
-var stampRE = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
-
-func durationText(s string) (string, string) {
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	if len(lines) == 0 {
-		return "", "Current line has no timestamp."
-	}
-	current := strings.TrimSuffix(lines[len(lines)-1], "\r")
-	m := stampRE.FindStringSubmatch(current)
-	if m == nil {
-		return "", "Current line must start with yyyy-MM-dd HH:mm:ss."
-	}
-	if strings.Contains(current, "[耗时：") {
-		return "", "This line already has a duration."
-	}
-	t, e := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local)
-	if e != nil {
-		return "", "Invalid current timestamp."
-	}
-	for i := len(lines) - 2; i >= 0; i-- {
-		m = stampRE.FindStringSubmatch(lines[i])
-		if m == nil {
-			continue
-		}
-		prev, e := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local)
-		if e != nil {
-			return "", "Invalid previous timestamp."
-		}
-		d := int64(t.Sub(prev) / time.Second)
-		if d < 0 {
-			return "", "Previous timestamp is later than current timestamp."
-		}
-		return fmt.Sprintf(" [耗时：%02d:%02d:%02d]", d/3600, d/60%60, d%60), ""
-	}
-	return "", "No previous timestamp found."
-}
-func copySelection() (string, bool) {
-	before, _, _ := seq.Call()
-	if !keys(0x11, 0x43) {
-		return "", false
-	}
-	for i := 0; i < 100; i++ {
-		time.Sleep(20 * time.Millisecond)
-		v, _, _ := seq.Call()
-		if v != before {
-			return clipText()
-		}
-	}
-	return "", false
-}
-func calc() {
-	var old uintptr
-	hr, _, _ := ole.NewProc("OleGetClipboard").Call(uintptr(unsafe.Pointer(&old)))
-	if int32(hr) < 0 {
-		message("Cannot save clipboard.")
-		return
-	}
-	defer func() {
-		ole.NewProc("OleSetClipboard").Call(old)
-		if old != 0 {
-			v := *(*uintptr)(unsafe.Pointer(old))
-			release := *(*uintptr)(unsafe.Pointer(v + 2*unsafe.Sizeof(uintptr(0))))
-			syscall.SyscallN(release, old)
-		}
-	}()
-	fg := u.NewProc("GetForegroundWindow")
-	win, _, _ := fg.Call()
-	same := func() bool { w, _, _ := fg.Call(); return w == win }
-	// Select only current line first; verify actual line independently.
-	if !keys(0x24) {
-		return
-	}
-	time.Sleep(80 * time.Millisecond)
-	if !keys(0x10, 0x23) {
-		return
-	}
-	time.Sleep(80 * time.Millisecond)
-	current, ok := copySelection()
-	if !same() {
-		return
-	}
-	keys(0x27)
-	time.Sleep(80 * time.Millisecond)
-	if !ok || !stampRE.MatchString(current) || strings.ContainsAny(current, "\r\n") {
-		message("Cannot read current timestamp line. Disable word wrap and place caret on a timestamp line.")
-		return
-	}
-	// Right collapses selection at its end. Select prefix through current line.
-	if !keys(0x23) {
-		return
-	}
-	time.Sleep(80 * time.Millisecond)
-	if !keys(0x11, 0x10, 0x24) {
-		return
-	}
-	time.Sleep(100 * time.Millisecond)
-	prefix, ok := copySelection()
-	if !same() {
-		return
-	}
-	keys(0x27)
-	time.Sleep(80 * time.Millisecond)
-	if !ok {
-		message("Cannot read previous lines.")
-		return
-	}
-	normalized := strings.ReplaceAll(prefix, "\r\n", "\n")
-	lines := strings.Split(normalized, "\n")
-	if lines[len(lines)-1] != current {
-		message("Editor selection did not end at the current line. Disable word wrap or try Notepad.")
-		return
-	}
-	out, err := durationText(prefix)
-	if err != "" {
-		message(err)
-		return
-	}
-	if same() {
-		typeText(out)
-	}
-}
-
 type hotkey struct {
 	mod uintptr
 	vk  uintptr
@@ -259,11 +138,14 @@ func parseHotkey(s string) (hotkey, bool) {
 	}
 	return h, h.vk != 0 && h.mod != 0x4000
 }
+
+var clipboardFallback bool
+
 func main() {
 	runtime.LockOSThread()
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
-	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, ptr("Local\\TimestampTyper_2026"))
+	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))
 	if m == 0 || e == syscall.Errno(183) {
 		message("Timestamp Typer is already running. Exit the old version first.")
 		return
@@ -281,6 +163,8 @@ func main() {
 			}
 			v := strings.TrimSpace(p[1])
 			switch strings.ToLower(strings.TrimSpace(p[0])) {
+			case "clipboard_fallback":
+				clipboardFallback = strings.EqualFold(v, "true")
 			case "format":
 				f = v
 			case "timestamp_hotkey":
@@ -292,7 +176,7 @@ func main() {
 			}
 		}
 	} else {
-		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\n"), 0644); e != nil {
+		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\nclipboard_fallback=false\r\n"), 0644); e != nil {
 			message("Cannot create timestamp.ini: " + e.Error())
 			return
 		}
@@ -340,7 +224,7 @@ func main() {
 			if !down || time.Now().After(deadline) {
 				break
 			}
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(3 * time.Millisecond)
 		}
 		if time.Now().After(deadline) {
 			continue

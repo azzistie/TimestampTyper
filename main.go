@@ -132,7 +132,7 @@ var browserDOMBridge bool
 
 func main() {
 	runtime.LockOSThread()
-	diagnostic("V9 startup")
+	diagnostic("V10 startup")
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
 	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))
@@ -168,6 +168,10 @@ func main() {
 				}
 			case "paste_restore_clipboard":
 				preserveClipboard = !strings.EqualFold(v, "false")
+			case "web_clipboard_policy":
+				if policy, ok := parseWebClipboardPolicy(v); ok {
+					webClipboardPolicy = policy
+				}
 			case "browser_dom_bridge":
 				browserDOMBridge = strings.EqualFold(v, "true")
 			case "clipboard_fallback":
@@ -183,7 +187,7 @@ func main() {
 			}
 		}
 	} else {
-		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\nclipboard_fallback=false\r\ninput_mode=auto\r\nkey_delay_ms=12\r\npaste_restore_ms=500\r\npaste_restore_clipboard=true\r\n"), 0644); e != nil {
+		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\nclipboard_fallback=false\r\ninput_mode=auto\r\nkey_delay_ms=12\r\npaste_restore_ms=500\r\npaste_restore_clipboard=true\r\nweb_clipboard_policy=ask\r\n"), 0644); e != nil {
 			message("Cannot create timestamp.ini: " + e.Error())
 			return
 		}

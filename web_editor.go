@@ -127,14 +127,9 @@ func browserDuration(w, h uintptr) string {
 		return "Cannot create clipboard helper."
 	}
 	defer u.NewProc("DestroyWindow").Call(hwnd)
-	if !openWithRetry(hwnd, 100*time.Millisecond) {
-		return "Clipboard busy. Retry the duration shortcut."
-	}
-	saved, ok := snapshotClipboard()
-	last, _, _ := seq.Call()
-	closeClip.Call()
-	if !ok {
-		return "Cannot safely preserve clipboard. Copy a short plain-text string in Notepad, then retry in the web editor."
+	saved, last, backupErr := prepareWebClipboard(w, h, hwnd)
+	if backupErr != "" {
+		return backupErr
 	}
 	defer freeFormats(saved)
 	s := &webSession{w: w, h: h, hwnd: hwnd, last: last, deadline: time.Now().Add(2200 * time.Millisecond)}

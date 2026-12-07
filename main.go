@@ -196,6 +196,42 @@ func main() {
 		defer unregister.Call(0, uintptr(i+1))
 		hotkeys = append(hotkeys, h)
 	}
+	// Register optional text shortcuts after the three original shortcuts.
+	// A bad snippet must not prevent the original features from running.
+	snippetText := make(map[uintptr]string)
+	entries, snippetErr := loadSnippets(filepath.Join(filepath.Dir(exe), "snippets.ini"))
+	var warnings []string
+	if snippetErr != nil {
+		warnings = append(warnings, snippetErr.Error())
+	}
+	used := make(map[hotkey]bool)
+	for _, h := range hotkeys {
+		used[h] = true
+	}
+	for _, entry := range entries {
+		h, ok := parseHotkey(entry.Name)
+		if !ok || used[h] {
+			warnings = append(warnings, fmt.Sprintf("line %d: invalid or duplicate hotkey %s", entry.Line, entry.Name))
+			continue
+		}
+		id := uintptr(len(hotkeys) + 1)
+		if id > 0xbfff {
+			warnings = append(warnings, "Too many hotkeys.")
+			break
+		}
+		r, _, _ := register.Call(0, id, h.mod, h.vk)
+		if r == 0 {
+			warnings = append(warnings, fmt.Sprintf("line %d: cannot register %s (possibly in use)", entry.Line, entry.Name))
+			continue
+		}
+		defer unregister.Call(0, id)
+		used[h] = true
+		hotkeys = append(hotkeys, h)
+		snippetText[id] = entry.Text
+	}
+	if len(warnings) > 0 {
+		message("snippets.ini: some text shortcuts were not loaded. Original shortcuts remain active.\n" + strings.Join(warnings, "\n"))
+	}
 	for {
 		var msg msg
 		r, _, _ := getmsg.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -205,7 +241,7 @@ func main() {
 		if msg.message != 0x312 {
 			continue
 		}
-		if msg.wparam < 1 || msg.wparam > 3 {
+		if msg.wparam < 1 || msg.wparam > uintptr(len(hotkeys)) {
 			continue
 		}
 		if msg.wparam == 3 {
@@ -231,6 +267,10 @@ func main() {
 		}
 		if msg.wparam == 2 {
 			calc()
+			continue
+		}
+		if msg.wparam >= 4 {
+			typeText(snippetText[msg.wparam])
 			continue
 		}
 		var s string

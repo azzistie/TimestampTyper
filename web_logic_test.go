@@ -76,6 +76,16 @@ func TestBrowserRichTextChars(t *testing.T) {
 			text: "2026-11-25 09:00:00 整理\n\u00a02026-11-25 10:00:00 缩进",
 			err:  "Current logical line must start with yyyy-MM-dd HH:mm:ss.",
 		},
+		{
+			name: "fullwidth Chinese colons from IME in both lines",
+			text: "2026-12-07 21：50：00 整理\n普通行\n2026-12-07 22：23：22 ",
+			want: " [耗时：00:33:22]",
+		},
+		{
+			name: "fullwidth colons preserve duplicate duration marker",
+			text: "2026-12-07 21：50：00 整理\n2026-12-07 22：23：22 [耗时：00:33:22]",
+			err:  "This line already has a duration.",
+		},
 	}
 	for _, tc := range cases {
 		f := &fakeBrowser{text: []rune(tc.text), pos: len([]rune(tc.text))}

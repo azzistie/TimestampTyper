@@ -71,9 +71,9 @@ func (s *webSession) copyBefore() (result string, success bool) {
 				}
 			}
 		}
+		closeClip.Call()
 		s.last, _, _ = seq.Call()
 		s.changed = true
-		closeClip.Call()
 		if text != "" {
 			diagnostic("W prefix copied")
 			return text, true

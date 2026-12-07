@@ -34,6 +34,7 @@ func normalizeWebStats(s string) (string, int, int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	var stripped, normSpaces int
+	col := 0
 	runes := []rune(s)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
@@ -43,8 +44,10 @@ func normalizeWebStats(s string) (string, int, int) {
 				i++
 			}
 			b.WriteByte('\n')
+			col = 0
 		case '\n', '\u2028', '\u2029', '\u000b':
 			b.WriteByte('\n')
+			col = 0
 		default:
 			if isWebInvisible(r) {
 				stripped++
@@ -53,9 +56,30 @@ func normalizeWebStats(s string) (string, int, int) {
 			if isWebSpace(r) {
 				normSpaces++
 				b.WriteByte(' ')
+				col++
 				continue
 			}
+			// Normalize fullwidth timestamp punctuation/digits only within the
+			// leading 19-character timestamp slot so "[耗时：" later on the line
+			// remains intact for duplicate-duration detection.
+			if col < 19 {
+				switch {
+				case r == '\uff1a': // fullwidth colon '：'
+					b.WriteByte(':')
+					col++
+					continue
+				case r == '\uff0d': // fullwidth hyphen '－'
+					b.WriteByte('-')
+					col++
+					continue
+				case r >= '\uff10' && r <= '\uff19': // fullwidth digits '０'-'９'
+					b.WriteByte(byte('0' + (r - '\uff10')))
+					col++
+					continue
+				}
+			}
 			b.WriteRune(r)
+			col++
 		}
 	}
 	return b.String(), stripped, normSpaces

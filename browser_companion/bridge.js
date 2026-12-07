@@ -3,13 +3,17 @@
   globalThis.__timestampTyper9 = true;
   const marker = '[耗时：';
   // Same civil-time difference as the Go implementation (no DST offset).
-  function normalizeLine(s) {
+  function normalizeStampPrefix(s) {
     return s
       .replace(/[\u00ad\u034f\u180e\u200b-\u200f\u2060\ufeff]/g, '')
-      .replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, ' ');
+      .replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, ' ')
+      .slice(0, 19)
+      .replace(/\uff1a/g, ':')
+      .replace(/\uff0d/g, '-')
+      .replace(/[\uff10-\uff19]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
   }
   function parseStamp(s) {
-    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(normalizeLine(s));
+    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(normalizeStampPrefix(s));
     if (!m) return null;
     const [y,mo,d,h,mi,se] = m.slice(1).map(Number);
     const t = new Date(0); t.setUTCFullYear(y,mo-1,d); t.setUTCHours(h,mi,se,0);

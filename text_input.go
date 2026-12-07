@@ -49,8 +49,9 @@ func typeText(s string) bool {
 				diagnostic("paced input aborted: focus changed")
 				return false
 			}
-			// Normal virtual keys for ASCII in browsers avoid VK_PACKET handling.
-			if browserClass(class) && r >= 32 && r <= 126 {
+			// Only use virtual keys for digits/space in browsers so active IMEs
+			// (e.g. Chinese Pinyin) do not rewrite punctuation like ':' into '：'.
+			if browserClass(class) && ((r >= '0' && r <= '9') || r == ' ') {
 				sent, ok := sendBrowserASCII(w, r)
 				if sent {
 					if !ok {
@@ -282,9 +283,11 @@ func pasteText(w, h uintptr, s string) (attempted bool, err error) {
 		}
 		return false, nil
 	}
-	// Sequence number while holding the clipboard lock, after setting data.
-	ourSeq, _, _ := seq.Call()
 	closeClip.Call()
+	// Read sequence number after CloseClipboard so Windows' automatic synthesis
+	// of CF_TEXT/CF_OEMTEXT/CF_LOCALE during CloseClipboard does not trigger a
+	// false "clipboard changed" cancellation.
+	ourSeq, _, _ := seq.Call()
 	restore := func() error {
 		if !preserveClipboard {
 			return nil

@@ -20,8 +20,10 @@ func chromiumMetadata(name string) bool {
 	}
 }
 
-// Legacy ask: automatically tolerate the three Chromium formats only if Unicode
-// text was saved; refuse other unsupported formats without a modal dialog.
+// Legacy ask (default) and best_effort preserve all restorable formats (text,
+// HTML/RTF, images, HDROP file drops, etc.) and skip non-restorable private/OLE
+// formats without blocking W. strict refuses any skipped format. Plain-text or
+// enumeration failures (essentialFailed) always abort.
 func webBackupAction(policy string, skipped, otherSkipped int, essentialFailed bool) string {
 	if essentialFailed {
 		return "abort"
@@ -29,7 +31,7 @@ func webBackupAction(policy string, skipped, otherSkipped int, essentialFailed b
 	if skipped == 0 {
 		return "continue"
 	}
-	if policy == "best_effort" || (policy == "ask" && otherSkipped == 0) {
+	if policy == "best_effort" || policy == "ask" {
 		return "continue"
 	}
 	return "abort"

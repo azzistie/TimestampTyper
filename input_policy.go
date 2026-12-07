@@ -29,7 +29,7 @@ func restorableFormat(id uintptr, name string) bool {
 		return false
 	}
 	switch strings.ToLower(name) {
-	case "html format", "rich text format", "rich text format without objects", "csv", "png", "jfif", "gif", "unicode text", "text/html", "text/plain", "text/rtf":
+	case "html format", "rich text format", "rich text format without objects", "csv", "png", "jfif", "gif", "unicode text", "text/html", "text/plain", "text/rtf", "preferred dropeffect", "filenamew", "filename":
 		return true
 	}
 	return false

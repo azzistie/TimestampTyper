@@ -9,7 +9,7 @@ func TestWebBackupAction(t *testing.T) {
 		fatal          bool
 		want           string
 	}{
-		{"ask", 0, 0, false, "continue"}, {"ask", 3, 0, false, "continue"}, {"ask", 3, 1, false, "abort"}, {"strict", 3, 0, false, "abort"}, {"best_effort", 3, 3, false, "continue"}, {"ask", 0, 0, true, "abort"}, {"best_effort", 3, 3, true, "abort"},
+		{"ask", 0, 0, false, "continue"}, {"ask", 3, 0, false, "continue"}, {"ask", 3, 1, false, "continue"}, {"ask", 13, 13, false, "continue"}, {"strict", 3, 0, false, "abort"}, {"strict", 13, 13, false, "abort"}, {"best_effort", 3, 3, false, "continue"}, {"ask", 0, 0, true, "abort"}, {"best_effort", 3, 3, true, "abort"},
 	} {
 		if got := webBackupAction(c.policy, c.skipped, c.other, c.fatal); got != c.want {
 			t.Errorf("%+v got %s", c, got)

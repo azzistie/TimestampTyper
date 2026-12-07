@@ -17,7 +17,7 @@ func TestRestorableFormat(t *testing.T) {
 		name string
 		want bool
 	}{
-		{13, "", true}, {16, "", true}, {8, "", true}, {2, "", false}, {14, "", false}, {0xc001, "HTML Format", true}, {0xc002, "Ole Private Data", false}, {0xc003, "unknown", false}, {0x200, "", false},
+		{13, "", true}, {16, "", true}, {8, "", true}, {15, "", true}, {2, "", false}, {14, "", false}, {0xc001, "HTML Format", true}, {0xc004, "Preferred DropEffect", true}, {0xc005, "FileNameW", true}, {0xc002, "Ole Private Data", false}, {0xc003, "unknown", false}, {0x200, "", false},
 	} {
 		if got := restorableFormat(tc.id, tc.name); got != tc.want {
 			t.Errorf("%+v got %v", tc, got)

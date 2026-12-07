@@ -55,13 +55,19 @@ func typeText(s string) {
 	}
 }
 
+func extended(v uint16) uint32 {
+	if v >= 0x21 && v <= 0x28 {
+		return 1
+	}
+	return 0
+}
 func keys(vs ...uint16) bool {
 	a := make([]input, 0, len(vs)*2)
 	for _, v := range vs {
-		a = append(a, input{kind: 1, vk: v})
+		a = append(a, input{kind: 1, vk: v, flags: extended(v)})
 	}
 	for i := len(vs) - 1; i >= 0; i-- {
-		a = append(a, input{kind: 1, vk: vs[i], flags: 2})
+		a = append(a, input{kind: 1, vk: vs[i], flags: 2 | extended(vs[i])})
 	}
 	r, _, _ := send.Call(uintptr(len(a)), uintptr(unsafe.Pointer(&a[0])), unsafe.Sizeof(a[0]))
 	return int(r) == len(a)
@@ -96,7 +102,7 @@ func clipText() (string, bool) {
 	return "", false
 }
 
-var stampRE = regexp.MustCompile(`^\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\s|$)`)
+var stampRE = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
 
 func durationText(s string) (string, string) {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
@@ -132,57 +138,126 @@ func durationText(s string) (string, string) {
 	}
 	return "", "No previous timestamp found."
 }
-func calc() {
-	// Save the clipboard data object using OLE. Restore best-effort after copy.
-	var old uintptr
-	hr, _, _ := ole.NewProc("OleGetClipboard").Call(uintptr(unsafe.Pointer(&old)))
-	if int32(hr) < 0 {
-		message("Cannot save clipboard; try again.")
-		return
-	}
-	if old != 0 {
-		defer func() {
-			v := *(*uintptr)(unsafe.Pointer(old))
-			release := *(*uintptr)(unsafe.Pointer(v + 2*unsafe.Sizeof(uintptr(0))))
-			syscall.SyscallN(release, old)
-		}()
-	}
-	fg := u.NewProc("GetForegroundWindow")
-	win, _, _ := fg.Call()
+func copySelection() (string, bool) {
 	before, _, _ := seq.Call()
-	if !keys(0x23) || !keys(0x11, 0x10, 0x24) || !keys(0x11, 0x43) {
-		return
+	if !keys(0x11, 0x43) {
+		return "", false
 	}
-	var copied bool
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 100; i++ {
 		time.Sleep(20 * time.Millisecond)
 		v, _, _ := seq.Call()
 		if v != before {
-			copied = true
-			break
+			return clipText()
 		}
 	}
-	var s string
-	var ok bool
-	if copied {
-		s, ok = clipText()
-		ole.NewProc("OleSetClipboard").Call(old)
+	return "", false
+}
+func calc() {
+	var old uintptr
+	hr, _, _ := ole.NewProc("OleGetClipboard").Call(uintptr(unsafe.Pointer(&old)))
+	if int32(hr) < 0 {
+		message("Cannot save clipboard.")
+		return
 	}
-	now, _, _ := fg.Call()
-	if now != win {
+	defer func() {
+		ole.NewProc("OleSetClipboard").Call(old)
+		if old != 0 {
+			v := *(*uintptr)(unsafe.Pointer(old))
+			release := *(*uintptr)(unsafe.Pointer(v + 2*unsafe.Sizeof(uintptr(0))))
+			syscall.SyscallN(release, old)
+		}
+	}()
+	fg := u.NewProc("GetForegroundWindow")
+	win, _, _ := fg.Call()
+	same := func() bool { w, _, _ := fg.Call(); return w == win }
+	// Select only current line first; verify actual line independently.
+	if !keys(0x24) {
+		return
+	}
+	time.Sleep(80 * time.Millisecond)
+	if !keys(0x10, 0x23) {
+		return
+	}
+	time.Sleep(80 * time.Millisecond)
+	current, ok := copySelection()
+	if !same() {
 		return
 	}
 	keys(0x27)
-	if !copied || !ok {
-		message("Could not copy editor text. Use a normal editable text area.")
+	time.Sleep(80 * time.Millisecond)
+	if !ok || !stampRE.MatchString(current) || strings.ContainsAny(current, "\r\n") {
+		message("Cannot read current timestamp line. Disable word wrap and place caret on a timestamp line.")
 		return
 	}
-	out, err := durationText(s)
+	// Right collapses selection at its end. Select prefix through current line.
+	if !keys(0x23) {
+		return
+	}
+	time.Sleep(80 * time.Millisecond)
+	if !keys(0x11, 0x10, 0x24) {
+		return
+	}
+	time.Sleep(100 * time.Millisecond)
+	prefix, ok := copySelection()
+	if !same() {
+		return
+	}
+	keys(0x27)
+	time.Sleep(80 * time.Millisecond)
+	if !ok {
+		message("Cannot read previous lines.")
+		return
+	}
+	normalized := strings.ReplaceAll(prefix, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	if lines[len(lines)-1] != current {
+		message("Editor selection did not end at the current line. Disable word wrap or try Notepad.")
+		return
+	}
+	out, err := durationText(prefix)
 	if err != "" {
 		message(err)
 		return
 	}
-	typeText(out)
+	if same() {
+		typeText(out)
+	}
+}
+
+type hotkey struct {
+	mod uintptr
+	vk  uintptr
+}
+
+func parseHotkey(s string) (hotkey, bool) {
+	h := hotkey{mod: 0x4000}
+	for _, part := range strings.Split(strings.ToUpper(s), "+") {
+		p := strings.TrimSpace(part)
+		switch p {
+		case "CTRL", "CONTROL":
+			h.mod |= 2
+		case "ALT":
+			h.mod |= 1
+		case "SHIFT":
+			h.mod |= 4
+		case "WIN":
+			h.mod |= 8
+		default:
+			if h.vk != 0 {
+				return h, false
+			}
+			if len(p) == 1 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= '0' && p[0] <= '9')) {
+				h.vk = uintptr(p[0])
+			} else {
+				var n int
+				if _, e := fmt.Sscanf(p, "F%d", &n); e != nil || n < 1 || n > 24 {
+					return h, false
+				}
+				h.vk = uintptr(0x6f + n)
+			}
+		}
+	}
+	return h, h.vk != 0 && h.mod != 0x4000
 }
 func main() {
 	runtime.LockOSThread()
@@ -197,23 +272,45 @@ func main() {
 	exe, _ := os.Executable()
 	path := filepath.Join(filepath.Dir(exe), "timestamp.ini")
 	f := "yyyy-MM-dd HH:mm:ss"
+	names := []string{"Ctrl+Alt+Q", "Ctrl+Alt+W", "Ctrl+Alt+X"}
 	if b, e := os.ReadFile(path); e == nil {
-		for _, l := range strings.Split(string(b), "\n") {
+		for _, l := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
 			p := strings.SplitN(strings.TrimSpace(l), "=", 2)
-			if len(p) == 2 && strings.EqualFold(strings.TrimSpace(p[0]), "format") {
-				f = strings.TrimSpace(p[1])
+			if len(p) != 2 {
+				continue
+			}
+			v := strings.TrimSpace(p[1])
+			switch strings.ToLower(strings.TrimSpace(p[0])) {
+			case "format":
+				f = v
+			case "timestamp_hotkey":
+				names[0] = v
+			case "duration_hotkey":
+				names[1] = v
+			case "exit_hotkey":
+				names[2] = v
 			}
 		}
 	} else {
-		os.WriteFile(path, []byte("format=yyyy-MM-dd HH:mm:ss\r\n"), 0644)
+		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\n"), 0644); e != nil {
+			message("Cannot create timestamp.ini: " + e.Error())
+			return
+		}
 	}
-	for i, v := range []uintptr{0x51, 0x57, 0x58} {
-		r, _, _ := register.Call(0, uintptr(i+1), 0x4003, v)
+	var hotkeys []hotkey
+	for i, name := range names {
+		h, ok := parseHotkey(name)
+		if !ok {
+			message("Invalid hotkey: " + name)
+			return
+		}
+		r, _, _ := register.Call(0, uintptr(i+1), h.mod, h.vk)
 		if r == 0 {
-			message("Cannot register Ctrl+Alt+" + string(rune(v)) + ". Close conflicting programs.")
+			message("Cannot register " + name)
 			return
 		}
 		defer unregister.Call(0, uintptr(i+1))
+		hotkeys = append(hotkeys, h)
 	}
 	for {
 		var msg msg
@@ -224,6 +321,9 @@ func main() {
 		if msg.message != 0x312 {
 			continue
 		}
+		if msg.wparam < 1 || msg.wparam > 3 {
+			continue
+		}
 		if msg.wparam == 3 {
 			return
 		}
@@ -231,7 +331,7 @@ func main() {
 		deadline := now.Add(3 * time.Second)
 		for {
 			down := false
-			for _, v := range []uintptr{0x10, 0x11, 0x12, 0x51, 0x57} {
+			for _, v := range []uintptr{0x10, 0x11, 0x12, 0x5b, 0x5c, hotkeys[msg.wparam-1].vk} {
 				s, _, _ := keyState.Call(v)
 				if s&0x8000 != 0 {
 					down = true

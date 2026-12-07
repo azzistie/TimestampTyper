@@ -15,10 +15,11 @@ type webSession struct {
 
 func (s *webSession) active() bool { return time.Now().Before(s.deadline) && sameFocus(s.w, s.h) }
 func (s *webSession) moveEnd() bool {
+	time.Sleep(20 * time.Millisecond)
 	if !s.active() || !keys(0x23) {
 		return false
 	}
-	time.Sleep(35 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	return s.active()
 }
 func (s *webSession) copyBefore() (result string, success bool) {
@@ -32,9 +33,9 @@ func (s *webSession) copyBefore() (result string, success bool) {
 			result, success = "", false
 			return
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(40 * time.Millisecond)
 	}()
-	time.Sleep(35 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	if !s.active() {
 		return "", false
 	}
@@ -96,7 +97,7 @@ func browserDuration(w, h uintptr) string {
 		return backupErr
 	}
 	defer freeFormats(saved)
-	s := &webSession{w: w, h: h, hwnd: hwnd, last: last, deadline: time.Now().Add(1800 * time.Millisecond)}
+	s := &webSession{w: w, h: h, hwnd: hwnd, last: last, deadline: time.Now().Add(2200 * time.Millisecond)}
 	restore := func() bool {
 		if !s.changed {
 			return true
@@ -116,7 +117,10 @@ func browserDuration(w, h uintptr) string {
 		return putFormats(saved)
 	}
 	defer restore()
-	out, err := planBrowser(s)
+	out, err, detail := planBrowserDetailed(s)
+	if detail != "" {
+		diagnostic("W prefix shape: " + detail)
+	}
 	if !restore() {
 		return "Clipboard changed or could not be restored. No duration inserted."
 	}

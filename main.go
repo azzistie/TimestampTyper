@@ -19,6 +19,7 @@ var unregister = u.NewProc("UnregisterHotKey")
 var getmsg = u.NewProc("GetMessageW")
 var send = u.NewProc("SendInput")
 var keyState = u.NewProc("GetAsyncKeyState")
+var mapVK = u.NewProc("MapVirtualKeyW")
 var box = u.NewProc("MessageBoxW")
 
 func ptr(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
@@ -50,13 +51,17 @@ func extended(v uint16) uint32 {
 	}
 	return 0
 }
+func scanCode(v uint16) uint16 {
+	r, _, _ := mapVK.Call(uintptr(v), 0)
+	return uint16(r)
+}
 func keys(vs ...uint16) bool {
 	a := make([]input, 0, len(vs)*2)
 	for _, v := range vs {
-		a = append(a, input{kind: 1, vk: v, flags: extended(v)})
+		a = append(a, input{kind: 1, vk: v, scan: scanCode(v), flags: extended(v)})
 	}
 	for i := len(vs) - 1; i >= 0; i-- {
-		a = append(a, input{kind: 1, vk: vs[i], flags: 2 | extended(vs[i])})
+		a = append(a, input{kind: 1, vk: vs[i], scan: scanCode(vs[i]), flags: 2 | extended(vs[i])})
 	}
 	r, _, _ := send.Call(uintptr(len(a)), uintptr(unsafe.Pointer(&a[0])), unsafe.Sizeof(a[0]))
 	return int(r) == len(a)
@@ -132,7 +137,7 @@ var browserDOMBridge bool
 
 func main() {
 	runtime.LockOSThread()
-	diagnostic("V12 startup")
+	diagnostic("V13 startup")
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
 	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))

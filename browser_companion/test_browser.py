@@ -4,7 +4,8 @@ from playwright.sync_api import sync_playwright
 script = Path(__file__).with_name('bridge.js')
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
-    page = browser.new_page()
+    page = browser.new_page(timezone_id='UTC')
+    page.clock.set_fixed_time(__import__('datetime').datetime(2026, 12, 7, 16, 55, 0, tzinfo=__import__('datetime').timezone.utc))
     page.set_content('<textarea id="log" style="width:150px;height:150px"></textarea><div id="plain" contenteditable="plaintext-only" style="white-space:pre-wrap"></div>')
     page.add_script_tag(path=str(script))
     a = page.locator('#log')
@@ -21,6 +22,7 @@ with sync_playwright() as p:
             page.keyboard.press('Control+Alt+Shift+F9')
             assert a.input_value() == expected+tail
     a.fill(head+line); a.evaluate('el=>el.setSelectionRange(el.value.length,el.value.length)'); page.keyboard.press('Control+Alt+w'); assert a.input_value()==expected
+    a.fill(line); a.evaluate('el=>el.setSelectionRange(2,2)'); page.keyboard.press('Control+Alt+w'); assert a.input_value()==line
     a.fill(''); page.keyboard.press('Control+Alt+Shift+F8')
     import re
     assert re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d',a.input_value()),a.input_value()

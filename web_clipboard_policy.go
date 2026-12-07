@@ -2,7 +2,7 @@ package main
 
 import "strings"
 
-// W-only policy. Q/snippets retain their existing clipboard policy.
+// Old ask configurations are accepted, but no focus-changing dialog is opened.
 func parseWebClipboardPolicy(s string) (string, bool) {
 	switch s = strings.ToLower(strings.TrimSpace(s)); s {
 	case "ask", "strict", "best_effort":
@@ -11,22 +11,26 @@ func parseWebClipboardPolicy(s string) (string, bool) {
 		return "", false
 	}
 }
+func chromiumMetadata(name string) bool {
+	switch strings.ToLower(name) {
+	case "chromium internal source rfh token", "chromium web custom mime data format", "chromium internal source url":
+		return true
+	default:
+		return false
+	}
+}
 
-// The user must explicitly permit dropping unbacked formats. An unreadable
-// plain-text format or failed enumeration is never bypassed.
-func webBackupAction(policy string, skipped int, essentialFailed bool) string {
+// Legacy ask: automatically tolerate the three Chromium formats only if Unicode
+// text was saved; refuse other unsupported formats without a modal dialog.
+func webBackupAction(policy string, skipped, otherSkipped int, essentialFailed bool) string {
 	if essentialFailed {
 		return "abort"
 	}
 	if skipped == 0 {
 		return "continue"
 	}
-	switch policy {
-	case "best_effort":
+	if policy == "best_effort" || (policy == "ask" && otherSkipped == 0) {
 		return "continue"
-	case "ask":
-		return "ask"
-	default:
-		return "abort"
 	}
+	return "abort"
 }

@@ -206,23 +206,23 @@ func scintilla(w, h uintptr) (bool, string) {
 	}
 	for l := line; l > 0; {
 		l--
-		s, _, ok := get(l)
+		stamp, _, ok := get(l)
 		if !ok {
 			return false, ""
 		}
-		p, ok := parseStamp(s)
+		prev, ok := parseStamp(stamp)
 		if !ok {
 			continue
 		}
-		out, e := delta(t, p)
+		out, e := delta(t, prev)
 		if e != "" {
 			return true, e
 		}
 		if !sameFocus(w, h) {
 			return true, ""
 		}
-		now, ok := sm(h, 2008, 0, 0)
-		if !ok || now != pos {
+		current, ok := sm(h, 2008, 0, 0)
+		if !ok || current != pos {
 			return true, ""
 		}
 		if readOnly, ok := sm(h, 2140, 0, 0); ok && readOnly != 0 {
@@ -231,7 +231,9 @@ func scintilla(w, h uintptr) (bool, string) {
 		if _, ok := sm(h, 2160, end, end); !ok {
 			return true, "Cannot move the caret."
 		}
-		typeText(out)
+		if !typeText(out) {
+			return true, "Duration input failed; see log."
+		}
 		return true, ""
 	}
 	return true, "No previous timestamp found."

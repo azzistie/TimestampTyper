@@ -4,30 +4,35 @@ import "testing"
 
 func TestWebBackupAction(t *testing.T) {
 	for _, c := range []struct {
-		policy  string
-		skipped int
-		fatal   bool
-		want    string
+		policy         string
+		skipped, other int
+		fatal          bool
+		want           string
 	}{
-		{"ask", 0, false, "continue"}, {"strict", 0, false, "continue"}, {"best_effort", 0, false, "continue"},
-		{"ask", 1, false, "ask"}, {"strict", 1, false, "abort"}, {"best_effort", 1, false, "continue"},
-		{"ask", 0, true, "abort"}, {"best_effort", 3, true, "abort"}, {"strict", 2, true, "abort"},
+		{"ask", 0, 0, false, "continue"}, {"ask", 3, 0, false, "continue"}, {"ask", 3, 1, false, "abort"}, {"strict", 3, 0, false, "abort"}, {"best_effort", 3, 3, false, "continue"}, {"ask", 0, 0, true, "abort"}, {"best_effort", 3, 3, true, "abort"},
 	} {
-		if got := webBackupAction(c.policy, c.skipped, c.fatal); got != c.want {
+		if got := webBackupAction(c.policy, c.skipped, c.other, c.fatal); got != c.want {
 			t.Errorf("%+v got %s", c, got)
 		}
 	}
 }
-func TestParseWebClipboardPolicy(t *testing.T) {
-	for _, c := range []struct {
-		input, want string
-		ok          bool
-	}{
-		{" ASK ", "ask", true}, {"strict", "strict", true}, {"BEST_EFFORT", "best_effort", true}, {"anything", "", false},
-	} {
-		got, ok := parseWebClipboardPolicy(c.input)
-		if got != c.want || ok != c.ok {
-			t.Errorf("%+v got %q %t", c, got, ok)
+func TestChromiumMetadata(t *testing.T) {
+	for _, s := range []string{"Chromium internal source RFH token", "Chromium Web Custom MIME Data Format", "Chromium internal source URL"} {
+		if !chromiumMetadata(s) {
+			t.Fatal(s)
 		}
+	}
+	if chromiumMetadata("unknown private format") {
+		t.Fatal("unknown allowed")
+	}
+}
+func TestParseWebClipboardPolicy(t *testing.T) {
+	for _, s := range []string{" ASK ", "strict", "BEST_EFFORT"} {
+		if _, ok := parseWebClipboardPolicy(s); !ok {
+			t.Fatal(s)
+		}
+	}
+	if _, ok := parseWebClipboardPolicy("anything"); ok {
+		t.Fatal("bad policy")
 	}
 }

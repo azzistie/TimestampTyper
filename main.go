@@ -132,7 +132,7 @@ var browserDOMBridge bool
 
 func main() {
 	runtime.LockOSThread()
-	diagnostic("V10 startup")
+	diagnostic("V12 startup")
 	ole.NewProc("OleInitialize").Call(0)
 	defer ole.NewProc("OleUninitialize").Call()
 	m, _, e := k.NewProc("CreateMutexW").Call(0, 0, uintptr(unsafe.Pointer(ptr("Local\\TimestampTyper_2026"))))

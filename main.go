@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,19 +42,6 @@ type input struct {
 	pad2         uint32
 	extra        uintptr
 	tail         [8]byte
-}
-
-func typeText(s string) {
-	a := make([]input, 0, len(s)*2)
-	for _, c := range syscall.StringToUTF16(s) {
-		if c == 0 {
-			continue
-		}
-		a = append(a, input{kind: 1, scan: c, flags: 4}, input{kind: 1, scan: c, flags: 6})
-	}
-	if len(a) > 0 {
-		send.Call(uintptr(len(a)), uintptr(unsafe.Pointer(&a[0])), unsafe.Sizeof(a[0]))
-	}
 }
 
 func extended(v uint16) uint32 {
@@ -163,6 +151,20 @@ func main() {
 			}
 			v := strings.TrimSpace(p[1])
 			switch strings.ToLower(strings.TrimSpace(p[0])) {
+			case "input_mode":
+				if x := strings.ToLower(v); x == "auto" || x == "keyboard" || x == "paced" || x == "paste" {
+					inputMode = x
+				}
+			case "key_delay_ms":
+				if n, e := strconv.Atoi(v); e == nil && n >= 1 && n <= 1000 {
+					keyDelay = time.Duration(n) * time.Millisecond
+				}
+			case "paste_restore_ms":
+				if n, e := strconv.Atoi(v); e == nil && n >= 100 && n <= 10000 {
+					pasteRestoreDelay = time.Duration(n) * time.Millisecond
+				}
+			case "paste_restore_clipboard":
+				preserveClipboard = !strings.EqualFold(v, "false")
 			case "clipboard_fallback":
 				clipboardFallback = strings.EqualFold(v, "true")
 			case "format":
@@ -176,7 +178,7 @@ func main() {
 			}
 		}
 	} else {
-		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\nclipboard_fallback=false\r\n"), 0644); e != nil {
+		if e := os.WriteFile(path, []byte("timestamp_hotkey=Ctrl+Alt+Q\r\nduration_hotkey=Ctrl+Alt+W\r\nexit_hotkey=Ctrl+Alt+X\r\nformat=yyyy-MM-dd HH:mm:ss\r\nclipboard_fallback=false\r\ninput_mode=auto\r\nkey_delay_ms=12\r\npaste_restore_ms=500\r\npaste_restore_clipboard=true\r\n"), 0644); e != nil {
 			message("Cannot create timestamp.ini: " + e.Error())
 			return
 		}

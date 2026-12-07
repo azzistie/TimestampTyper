@@ -1,24 +1,23 @@
-TimestampTyper V5 - Windows x64
+TimestampTyper V6 - Windows x64
 
-1. Exit V4 (Ctrl+Alt+X by default, or its configured exit hotkey).
-2. Keep TimestampTyper_v5.exe in a writable folder. Run it. It reads timestamp.ini from the EXE folder, or creates it if absent.
-3. Ctrl+Alt+Q: insert current system local time.
-   Ctrl+Alt+W: append duration from nearest preceding logical line starting with yyyy-MM-dd HH:mm:ss.
-   Ctrl+Alt+X: exit.
-4. Edit timestamp.ini and restart to change hotkeys. Existing V3 configuration is supported.
-5. Default clipboard_fallback=false. Native Win32 Edit, RichEdit/UI Automation TextPattern2, and Scintilla routes do not use clipboard or select whole text. Unsupported editors may need clipboard_fallback=true (disable word wrap; may scroll and is less reliable). The optional path uses clipboard temporarily and attempts restoration.
-6. Place a single caret anywhere in a timestamp line, without selecting text. The result is appended at the logical line end. The difference is computed from the timestamps in the text, not the current system time. Previous lines without a valid leading timestamp are skipped. Civil clock differences ignore DST.
+Upgrade: Exit V5 with Ctrl+Alt+X (or configured exit shortcut). Put V6 EXE beside your existing timestamp.ini and snippets.ini. Do not overwrite your own settings. Restart after editing INI files (UTF-8).
 
-Build: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o TimestampTyper_v5.exe main.go logic.go editor.go uia.go snippets.go
-Test parsing: go test -v logic.go logic_test.go snippets.go snippets_test.go
+Existing shortcuts and settings:
+Ctrl+Alt+Q: timestamp, Ctrl+Alt+W: duration, Ctrl+Alt+X: exit. Custom text shortcuts in snippets.ini remain unchanged. Duration parsing, native editor access, and UI Automation files are unchanged. The new input method also applies where the existing duration feature uses typeText. It does not add support for web editors whose text/caret cannot be accessed by the existing duration feature.
 
-The original parser tests and new snippet configuration tests passed on Linux. The EXE was cross-compiled, not executed on Windows; actual editor integration, hotkeys, and latency are not yet verified. The EXE is unsigned.
+New optional timestamp.ini settings (defaults apply even if absent):
+input_mode=auto
+key_delay_ms=12
+paste_restore_ms=500
+paste_restore_clipboard=true
 
-V5 text shortcuts:
-- Existing timestamp.ini, timestamp insertion, duration calculation, clipboard fallback, and exit behavior are unchanged. Keep your own timestamp.ini when upgrading.
-- The program creates snippets.ini beside the EXE if missing. It includes disabled examples. Remove # from the start of an example to enable it.
-- Add one Hotkey=Text mapping per line, e.g. Ctrl+Alt+1=[重要]. Delete the line or add # at its start to disable a mapping. Blank lines and lines starting with # or ; are ignored.
-- Save snippets.ini as UTF-8 (with or without BOM), and exit/restart the EXE to reload. Values are single-line literal text: spaces, additional equals signs and backslashes are preserved. No escape expansion.
-- Text shortcuts reuse the original batched Unicode SendInput path and wait for hotkey release, without selecting text or using the clipboard. They type into the foreground application as with timestamp insertion.
-- Existing shortcuts are registered first. Invalid, duplicate or unavailable snippet hotkeys are skipped with a startup warning. A malformed snippets.ini disables text shortcuts until fixed; the original functions still run.
-- Windows integration, actual latency, and global hotkey registration were not tested on a Windows desktop.
+Modes: auto detects common browser window classes and uses paste there; other apps use original batched Unicode keyboard input. paste forces clipboard paste; paced forces individual Unicode characters (one scalar per batch) with configurable interval (1-1000 ms); keyboard forces original batched Unicode input. SendInput counts are checked; no automatic retry after injection to avoid duplicate text. If clipboard cannot be opened or safely backed up, paste falls back to paced input before attempting injection. Browser detection is class-based and does not cover every browser/WebView.
+
+Paste uses one Ctrl+V with CF_UNICODETEXT. It takes a snapshot of supported clipboard formats (max 16 MiB), waits 500 ms by default after submitting paste, then restores if clipboard sequence number has not changed. This is a timed best-effort restore, not confirmation that a browser has consumed the data. Slow pages may need paste_restore_ms=1000 or 2000 (100-10000 accepted). While restoring, subsequent shortcuts wait in the message queue. Unsupported/opaque formats cause paced fallback rather than overwriting the clipboard. Set paste_restore_clipboard=false only if willing to replace clipboard contents with the inserted string; this avoids restore timing issues and may be useful for diagnosing a slow page. Clipboard managers/history may retain the inserted text. If the editor blocks paste, use input_mode=paced with key_delay_ms=30 or higher; some editors may still be incompatible. No automatic paste verification is possible without editor-specific access.
+
+Build (Go 1.23):
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H=windowsgui' -o TimestampTyper_v6.exe main.go logic.go editor.go uia.go snippets.go input_policy.go text_input.go
+Test:
+go test -v logic.go logic_test.go snippets.go snippets_test.go input_policy.go input_policy_test.go
+
+All seven test functions passed on Linux; Windows x64 cross-compilation passed. Real Windows/browser interaction, clipboard restoration and actual latency have not been tested. EXE unsigned. The actual website was not provided, so exact cause of lost characters is not proven.

@@ -1,4 +1,16 @@
-TimestampTyper V12 (Windows x64)
+TimestampTyper V13 (Windows x64)
+
+开机自启动（仅当前 Windows 用户）
+
+双击与 TimestampTyper_v13.exe 同目录的“开机自启动.wsf”，查看当前设置并按提示开启或关闭。
+开启后，Windows 会在你登录桌面时通过启动文件夹里的 TimestampTyper_v13.lnk 直接运行该 EXE。
+关闭只移除这个快捷方式。要立即退出运行中的程序，默认快捷键为 Ctrl+Alt+X。
+移动程序前请先关闭自启动，移动后在新目录重新开启。如果任务管理器的“启动应用”中已禁用该项，请在那里重新启用。
+
+也可在程序目录使用命令行管理启动快捷方式：
+  cscript.exe //nologo ".\开机自启动.wsf" status
+  cscript.exe //nologo ".\开机自启动.wsf" enable
+  cscript.exe //nologo ".\开机自启动.wsf" disable
 
 Upgrade: exit older versions (Task Manager if needed), put the new EXE next to existing timestamp.ini and snippets.ini. No need to overwrite your settings. Q, exit and snippets input implementation is unchanged from V11. The EXE is unsigned.
 

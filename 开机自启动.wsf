@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<job id="TimestampTyperStartup">
+<script language="JScript"><![CDATA[
+var shell = new ActiveXObject("WScript.Shell");
+var fs = new ActiveXObject("Scripting.FileSystemObject");
+var title = "TimestampTyper V13 · 开机自启动";
+var folder = fs.GetParentFolderName(WScript.ScriptFullName);
+var exe = fs.BuildPath(folder, "TimestampTyper_v13.exe");
+var interactive = WScript.Arguments.length == 0;
+
+function report(text, error) {
+    if (interactive) {
+        shell.Popup(text, 0, title, error ? 16 : 64);
+    } else {
+        WScript.Echo(text);
+    }
+}
+
+// Only manage the unmodified target for this copy of TimestampTyper.
+function hasShortcut(path) {
+    if (!fs.FileExists(path)) return false;
+    var link = shell.CreateShortcut(path);
+    if (link.TargetPath.toLowerCase() != exe.toLowerCase() || link.Arguments != "") {
+        throw new Error("同名快捷方式指向其他程序或带有额外参数，已保留原文件。请检查：\n" + path);
+    }
+    return true;
+}
+
+function main() {
+    var startup = shell.SpecialFolders("Startup");
+    if (!startup || !fs.FolderExists(startup)) {
+        throw new Error("找不到当前用户的 Windows 启动文件夹。");
+    }
+    var path = fs.BuildPath(startup, "TimestampTyper_v13.lnk");
+    var enabled = hasShortcut(path);
+    var status = enabled ? "已添加到启动文件夹" : "未添加到启动文件夹";
+    var action;
+    if (interactive) {
+        var question = enabled
+            ? "要关闭开机自启动吗？当前运行的程序会继续运行。"
+            : "要在每次登录 Windows 后自动启动此程序吗？";
+        // Yes/No dialog, with No selected by default.
+        if (shell.Popup("当前用户：" + status + "\n" + exe + "\n\n" + question,
+                        0, title, 4 + 32 + 256) != 6) return;
+        action = enabled ? "disable" : "enable";
+    } else {
+        action = WScript.Arguments(0).toLowerCase();
+        if (WScript.Arguments.length != 1 || !/^(enable|disable|status)$/.test(action)) {
+            throw new Error("请使用 enable、disable 或 status。");
+        }
+    }
+
+    if (action != "disable" && !fs.FileExists(exe)) {
+        throw new Error("找不到程序：\n" + exe);
+    }
+    if (action == "status") {
+        report(status + "\n" + exe);
+        return;
+    }
+    // Recheck ownership after the dialog in case the shortcut changed.
+    enabled = hasShortcut(path);
+    if (action == "enable" && !enabled) {
+        var link = shell.CreateShortcut(path);
+        link.TargetPath = exe;
+        link.WorkingDirectory = folder;
+        link.Description = "登录 Windows 时启动 TimestampTyper V13";
+        link.Save();
+    } else if (action == "disable" && enabled) {
+        fs.DeleteFile(path);
+    }
+    if (hasShortcut(path) != (action == "enable")) {
+        throw new Error("无法更新启动快捷方式：\n" + path);
+    }
+    report(action == "enable"
+        ? "已开启。下次登录此 Windows 账户时会自动启动 TimestampTyper V13。"
+        : "已关闭。当前运行的程序不受影响。");
+}
+
+try {
+    main();
+} catch (e) {
+    report(e.message || e.description || String(e), true);
+    WScript.Quit(1);
+}
+]]></script>
+</job>

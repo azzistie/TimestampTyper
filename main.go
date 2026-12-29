@@ -148,8 +148,9 @@ func main() {
 	}
 	defer k.NewProc("CloseHandle").Call(m)
 	exe, _ := os.Executable()
-	path := filepath.Join(filepath.Dir(exe), "timestamp.ini")
-	f := "yyyy-MM-dd HH:mm:ss"
+	dir := filepath.Dir(exe)
+	path := filepath.Join(dir, "timestamp.ini")
+	format := "yyyy-MM-dd HH:mm:ss"
 	names := []string{"Ctrl+Alt+Q", "Ctrl+Alt+W", "Ctrl+Alt+X"}
 	if b, e := os.ReadFile(path); e == nil {
 		for _, l := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
@@ -182,7 +183,7 @@ func main() {
 			case "clipboard_fallback":
 				clipboardFallback = strings.EqualFold(v, "true")
 			case "format":
-				f = v
+				format = v
 			case "timestamp_hotkey":
 				names[0] = v
 			case "duration_hotkey":
@@ -226,7 +227,7 @@ func main() {
 	// Register optional text shortcuts after the three original shortcuts.
 	// A bad snippet must not prevent the original features from running.
 	snippetText := make(map[uintptr]string)
-	entries, snippetErr := loadSnippets(filepath.Join(filepath.Dir(exe), "snippets.ini"))
+	entries, snippetErr := loadSnippets(filepath.Join(dir, "snippets.ini"))
 	var warnings []string
 	if snippetErr != nil {
 		warnings = append(warnings, snippetErr.Error())
@@ -297,12 +298,12 @@ func main() {
 		if time.Now().After(deadline) {
 			continue
 		}
-		// The optional browser companion handles Q/W directly in the DOM.
-		if browserDOMBridge && (msg.wparam == 1 || msg.wparam == 2) {
+		// The optional browser companion handles W through the DOM.
+		if browserDOMBridge && msg.wparam == 2 {
 			w, h := focused()
 			if browserClass(cls(w)) && sameFocus(w, h) {
-				diagnostic(fmt.Sprintf("DOM bridge action=%d", msg.wparam))
-				if !keys(0x11, 0x12, 0x10, uint16(0x76+msg.wparam)) {
+				diagnostic("DOM bridge W")
+				if !keys(0x11, 0x12, 0x10, 0x78) { // Ctrl+Alt+Shift+F9
 					diagnostic("DOM bridge key submission failed")
 				}
 				continue
@@ -318,17 +319,8 @@ func main() {
 			typeText(snippetText[msg.wparam])
 			continue
 		}
-		var s string
-		switch strings.ToLower(f) {
-		case "unix":
-			s = fmt.Sprint(now.Unix())
-		case "unix_ms":
-			s = fmt.Sprint(now.UnixMilli())
-		default:
-			s = now.Format(strings.NewReplacer("yyyy", "2006", "MM", "01", "dd", "02", "HH", "15", "mm", "04", "ss", "05", "SSS", "000").Replace(f))
-		}
 		diagnostic("Q start")
-		if typeText(s) {
+		if typeText(formatTimestamp(now, format)) {
 			diagnostic("Q return: submitted")
 		} else {
 			diagnostic("Q return: failed or unconfirmed")
